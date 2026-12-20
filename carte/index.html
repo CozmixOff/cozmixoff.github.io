@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172554">
+  <title>Carte de mes livraisons — Île-de-France</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    :root {
+      --ink: #172033; --muted: #64748b; --line: #e2e8f0;
+      --visited: #f08a24; --visited-border: #b85b0b;
+      --unvisited: #e7edf3; --unvisited-border: #aab6c4;
+      --panel: #fff; --page: #f4f6fa;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--page);
+      font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    header { background: #172554; color: white; padding: 24px clamp(16px, 4vw, 48px); }
+    header h1 { margin: 0 0 4px; font-size: clamp(22px, 3vw, 30px); }
+    header p { margin: 0; color: #dbeafe; }
+    main { max-width: 1440px; margin: auto; padding: 20px; }
+    .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; width: 100%; }
+    .stat, .toolbar, .map-wrap, .help { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+    .stat { padding: 14px 16px; }
+    .stat strong { display: block; font-size: 25px; line-height: 1.2; }
+    .stat span { color: var(--muted); font-size: 13px; }
+    .toolbar { padding: 12px; display: grid; grid-template-columns: minmax(240px, 1fr) auto auto auto; gap: 10px; align-items: center; margin-bottom: 12px; }
+    input[type="search"] { width: 100%; min-width: 0; padding: 10px 12px; color: var(--ink); background: #fff; border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; }
+    input[type="search"]::placeholder { color: #94a3b8; }
+    button, .file-label { border: 0; border-radius: 9px; padding: 10px 13px; font: 600 14px system-ui; cursor: pointer; }
+    button.primary { color: white; background: #1d4ed8; }
+    button.secondary, .file-label { color: #1e293b; background: #e9eef5; }
+    button.danger { color: #991b1b; background: #fee2e2; }
+    button:focus-visible, input:focus-visible, .file-label:focus-within { outline: 3px solid #93c5fd; outline-offset: 2px; }
+    #map { height: min(72vh, 780px); min-height: 440px; width: 100%; background: #eef2f7; border-radius: 14px; }
+    .map-wrap { padding: 8px; }
+    .legend { display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 8px 4px; color: #475569; font-size: 13px; }
+    .swatch { display: inline-block; width: 13px; height: 13px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
+    .help { margin-top: 12px; padding: 14px 16px; color: #475569; font-size: 14px; }
+    .help strong { color: var(--ink); }
+    #status { grid-column: 1 / -1; color: var(--muted); font-size: 12px; text-align: right; min-height: 18px; }
+    .leaflet-tooltip { font-weight: 600; }
+    .leaflet-popup-content button { margin-top: 8px; }
+    @media (max-width: 650px) {
+      main { padding: 12px; } .stats { gap: 8px; }
+      .stat { padding: 12px; } .stat strong { font-size: 21px; }
+      .toolbar { grid-template-columns: 1fr 1fr; }
+      input[type="search"] { grid-column: 1 / -1; }
+      #status { text-align: left; }
+      #map { min-height: 520px; height: 68vh; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Ma carte de livraisons</h1>
+    <p>Suivi manuel des communes dans lesquelles j'ai livré</p>
+  </header>
+
+  <main>
+    <section class="stats" aria-label="Statistiques de couverture">
+      <div class="stat"><strong id="visited-count">0</strong><span>communes visitées</span></div>
+      <div class="stat"><strong id="coverage">—</strong><span>de couverture régionale</span></div>
+    </section>
+
+    <section class="toolbar" aria-label="Outils de la carte">
+      <input id="search" type="search" placeholder="Rechercher une commune…" aria-label="Rechercher une commune">
+      <button class="primary" id="export">Exporter ma liste</button>
+      <label class="file-label">Importer une liste<input id="import" type="file" accept="application/json,.json" hidden></label>
+      <button class="danger" id="reset">Tout réinitialiser</button>
+      <span id="status" role="status">Chargement des communes…</span>
+    </section>
+
+    <section class="map-wrap">
+      <div id="map" aria-label="Carte interactive des communes d'Île-de-France"></div>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--visited);border:1px solid var(--visited-border)"></i>Au moins une livraison</span>
+        <span><i class="swatch" style="background:var(--unvisited);border:1px solid var(--unvisited-border)"></i>Aucune livraison enregistrée</span>
+      </div>
+    </section>
+
+    <section class="help">
+      <strong>Comment l'utiliser ?</strong>
+      Clique sur une commune pour l'ajouter à tes communes visitées. Clique à nouveau pour la retirer.
+      Tes choix sont sauvegardés automatiquement dans le navigateur utilisé. Pense à exporter régulièrement
+      ta liste JSON pour en conserver une copie ou la transférer sur un autre appareil. Les contours communaux
+      sont lus depuis le fichier GeoJSON du dépôt : aucun téléchargement de contours n'est fait à l'ouverture.
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    (() => {
+      "use strict";
+      // Les contours sont un fichier statique du projet, servi depuis GitHub Pages.
+      // Aucun appel à une API géographique externe n'est effectué.
+      const GEOJSON_URL = "./data/communes-idf.geojson";
+      const STORAGE_KEY = "livreur-idf-communes-visitees-v1";
+      const visited = new Set(loadSaved());
+      // Fond cartographique Plan IGN via la Géoplateforme.
+      // Les contours des communes restent chargés depuis le GeoJSON local.
+      const map = L.map("map", {
+        scrollWheelZoom: true,
+        zoomControl: true
+      }).setView([48.72, 2.45], 9);
+
+      L.tileLayer(
+        "https://data.geopf.fr/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM_0_19&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",
+        {
+          minZoom: 0,
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.ign.fr/">IGN</a> — Géoplateforme'
+        }
+      ).addTo(map);
+
+      // Atténuer légèrement le fond IGN pour faire ressortir les communes.
+      map.getPane("tilePane").style.filter = "saturate(0.55) contrast(0.92) brightness(1.04)";
+
+      let communeLayer;
+      let communes = [];
+      const status = document.getElementById("status");
+
+      function loadSaved() {
+        try {
+          const value = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+          return Array.isArray(value) ? value.filter(x => typeof x === "string") : [];
+        } catch { return []; }
+      }
+      function save() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([...visited].sort()));
+      }
+      function style(feature) {
+        const isVisited = visited.has(feature.properties.code);
+        return {
+          color: isVisited ? "#a84d08" : "#64748b",
+          weight: isVisited ? 1.7 : 1.05,
+          fillColor: isVisited ? "#f28a24" : "#bfdbfe",
+          fillOpacity: isVisited ? 0.76 : 0.38
+        };
+      }
+      function updateStats() {
+        document.getElementById("visited-count").textContent = visited.size.toLocaleString("fr-FR");
+        const percent = communes.length ? (visited.size / communes.length * 100) : 0;
+        document.getElementById("coverage").textContent = communes.length ? percent.toLocaleString("fr-FR", {maximumFractionDigits: 1}) + " %" : "—";
+      }
+      function setStatus(message) { status.textContent = message; }
+
+      function onEachFeature(feature, layer) {
+        const name = feature.properties.nom;
+        layer.bindTooltip(name, { sticky: true });
+        layer.on("click", () => {
+          const code = feature.properties.code;
+          if (visited.has(code)) visited.delete(code);
+          else visited.add(code);
+          save();
+          layer.setStyle(style(feature));
+          updateStats();
+          layer.bindPopup(
+            `<strong>${escapeHtml(name)}</strong><br>${visited.has(code) ? "Commune marquée comme visitée." : "Commune retirée de la liste."}`
+          ).openPopup();
+        });
+      }
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, c => ({
+          "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+        }[c]));
+      }
+
+      async function loadCommunes() {
+        try {
+          setStatus("Chargement de la carte locale…");
+          const response = await fetch(GEOJSON_URL);
+          if (!response.ok) {
+            throw new Error(`Fichier local introuvable (${response.status}). Vérifie data/communes-idf.geojson.`);
+          }
+          const collection = await response.json();
+          if (!collection || !Array.isArray(collection.features) || !collection.features.length) {
+            throw new Error("Le fichier GeoJSON est vide ou invalide.");
+          }
+
+          // Normaliser les propriétés : le GeoJSON source peut nommer ses champs
+          // différemment selon le producteur (code/nom, INSEE_COM/NOM, etc.).
+          communes = collection.features.map(feature => {
+            const props = feature.properties || {};
+            const code = String(props.code || props.code_insee || props.INSEE_COM || props.insee || feature.id || "");
+            const nom = String(props.nom || props.name || props.NOM || props.libelle || "");
+            return { ...feature, properties: { ...props, code, nom } };
+          }).filter(feature => feature.properties.code && feature.properties.nom);
+
+          if (!communes.length) {
+            throw new Error("Aucune commune exploitable : les champs de code INSEE et de nom sont absents.");
+          }
+
+          communeLayer = L.geoJSON(communes, { style, onEachFeature }).addTo(map);
+          map.fitBounds(communeLayer.getBounds(), { padding: [18, 18] });
+          updateStats();
+          setStatus(`${communes.length.toLocaleString("fr-FR")} communes chargées depuis le fichier local`);
+          applySearch();
+        } catch (error) {
+          console.error(error);
+          setStatus("Échec du chargement du fichier local");
+          document.getElementById("map").insertAdjacentHTML("beforeend",
+            `<div style="padding:16px;color:#991b1b">Impossible de charger les contours communaux.<br>${escapeHtml(error.message)}<br>Vérifie que le déploiement GitHub Pages a terminé correctement.</div>`);
+        }
+      }
+
+      function applySearch() {
+        const query = document.getElementById("search").value.trim().toLocaleLowerCase("fr");
+        if (!communeLayer) return;
+        communeLayer.eachLayer(layer => {
+          const name = (layer.feature.properties.nom || "").toLocaleLowerCase("fr");
+          const match = !query || name.includes(query);
+          if (match) layer.setStyle({...style(layer.feature), opacity: 1, fillOpacity: visited.has(layer.feature.properties.code) ? 0.76 : 0.38});
+          else layer.setStyle({...style(layer.feature), opacity: 0.15, fillOpacity: 0.06});
+        });
+        if (query) {
+          const matches = communes.filter(f => (f.properties.nom || "").toLocaleLowerCase("fr").includes(query));
+          if (matches.length === 1) {
+            const target = L.geoJSON(matches[0]);
+            map.fitBounds(target.getBounds(), { maxZoom: 12, padding: [20, 20] });
+          }
+        }
+      }
+      document.getElementById("search").addEventListener("input", applySearch);
+
+      document.getElementById("export").addEventListener("click", () => {
+        const payload = {
+          format: "livreur-idf-communes-v1",
+          exportedAt: new Date().toISOString(),
+          visitedCommunes: [...visited].sort()
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], {type: "application/json"});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = "mes-communes-visitees-idf.json"; a.click();
+        URL.revokeObjectURL(url);
+        setStatus("Liste exportée");
+      });
+
+      document.getElementById("import").addEventListener("change", async event => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        try {
+          const data = JSON.parse(await file.text());
+          const list = Array.isArray(data) ? data : data.visitedCommunes;
+          if (!Array.isArray(list) || !list.every(x => typeof x === "string")) {
+            throw new Error("Format de fichier non reconnu.");
+          }
+          const validCodes = new Set(communes.map(f => f.properties.code));
+          visited.clear();
+          list.filter(code => validCodes.has(code)).forEach(code => visited.add(code));
+          save();
+          if (communeLayer) communeLayer.setStyle(style);
+          updateStats();
+          setStatus("Liste importée");
+        } catch (error) {
+          alert("Import impossible : " + error.message);
+        } finally {
+          event.target.value = "";
+        }
+      });
+
+      document.getElementById("reset").addEventListener("click", () => {
+        if (!confirm("Effacer toutes les communes visitées enregistrées dans ce navigateur ?")) return;
+        visited.clear(); save();
+        if (communeLayer) communeLayer.setStyle(style);
+        updateStats(); setStatus("Liste réinitialisée");
+      });
+
+      loadCommunes();
+    })();
+  </script>
+</body>
+</html>
